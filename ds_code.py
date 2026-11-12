@@ -1,221 +1,154 @@
-import pandas as pd
-import numpy as np
+"""Small helpers for the difference-set JSON database (standard Python 3)."""
 import json
+import math
+import re
+from collections import Counter
+from pathlib import Path
 
-f = open('ds.json','r')
-diffsets = json.load(f)
-f.close()
+import pandas as pd
 
-print(f'read {len(diffsets.keys())} data items\n')
+with open(Path(__file__).with_name('ds.json'), encoding='utf-8') as f:
+    diffsets = json.load(f)
+print(f'read {len(diffsets)} data items\n')
 
-# diffsets is a python dictionary; each entry is the "name" of a set of parameters, e.g. "DS(11,5,2,[11])"
-# the dictionary entries contain 
-#          "status": either "All", "Yes", "Open" or "No", (all known, exist, open, or known not to exist),
-#          "comment": information about how the status is known,
-#          "sets": a list of each known difference set
-#          "G_rep": the representation of the group elements in the sets, if not given by the invariant factors
+_KEY = re.compile(r'^DS\((\d+),(\d+),(\d+),\[([\d, ]+)\]\)$')
 
-# these functions help to access the dictionary
+def _parse(D):
+    match = _KEY.fullmatch(D)
+    if not match:
+        raise ValueError(f'Invalid difference-set key: {D}')
+    v, k, lam = map(int, match.group(1, 2, 3))
+    G = [int(x) for x in match.group(4).split(',')]
+    return v, k, lam, G
 
+def _key(v, k, lam, G):
+    return f'DS({v},{k},{lam},{list(G)})'.replace(' ', '')
 
-
-#status of parameters
 def get_status(D):
-    if 'status' in diffsets[D]:
-        return diffsets[D]['status']
-    return None
+    return diffsets[D].get('status')
 
-# comment about the type of difference set, or reason for its nonexistence
 def get_comment(D):
-    if 'comment' in diffsets[D]:
-        return diffsets[D]['comment']
+    return diffsets[D].get('comment')
 
-# number of sets known for these parameters
 def num_sets(D):
-    if 'sets' not in D:
-        return 0
+    """D may be a database record or its key."""
+    if isinstance(D, str):
+        D = diffsets[D]
+    return len(D.get('sets', []))
 
-    return len(D['sets'])
+def get_v(D): return _parse(D)[0]
+def get_k(D): return _parse(D)[1]
+def get_lam(D): return _parse(D)[2]
+def get_G(D): return _parse(D)[3]
 
-# pull parameters out from name D
-def get_v(D):
-    S = D.split(',')
-    return int(S[0].split('(')[1])
-
-def get_k(D):
-    S = D.split(',')
-    return int(S[1])
-
-def get_lam(D):
-    S = D.split(',')
-    return int(S[2])
-
-def get_G(D):
-    S = D.split('[')[1].split(']')[0].split(',')
-    G = []
-    for i in range(len(S)):
-        component = S[i]
-        G += [int(component)]
-    return G
-
-# get the representation group for difference set elements (possibly different than get_G())
 def get_Grep(D):
-    if 'G_rep' not in diffsets[D]:
-        return get_G(D)
+    return [int(x) for x in diffsets[D].get('G_rep', get_G(D))]
 
-    S = diffsets[D]['G_rep']
-    G = []
-    for i in range(len(S)):
-        component = S[i]
-        G += [int(component)]
-    return G
-
-#get the ith set as a list
-def get_set(D,i):
-    if 'sets' not in diffsets[D] or (len(diffsets[D]['sets']) <= i):
+def get_set(D, i):
+    sets = diffsets[D].get('sets', [])
+    if not 0 <= i < len(sets):
         print('error: no such set')
+        return None
+    return sets[i]
+
+def get_ds(v, k, lam, G, i):
+    name = _key(v, k, lam, G)
+    if name not in diffsets:
+        print(f'{name} not in database')
+        return None
+    record = diffsets[name]
+    sets = record.get('sets', [])
+    if not sets:
+        print(f'no {name} difference sets in database')
+        return None
+    if not 0 <= i < len(sets):
+        print(f'only {len(sets)} {name} difference sets in database')
+        return None
+    return [v, k, lam, get_Grep(name), sets[i]]
+
+def get_ds_data(v, k, lam, G):
+    name = _key(v, k, lam, G)
+    if name not in diffsets:
+        print(f'{name} not in database')
         return
-    return diffsets[D]['sets'][i]
-
-
-
-# get ith (v,k,lam)-difference set in G in this database
-def get_ds(v,k,lam,G,i):
-    dsname = f'DS({v},{k},{lam},{G})'.replace(' ','')
-    if dsname not in diffsets:
-        print(f'{dsname} not in database')
-        return
-
-    D = diffsets[dsname]
-    if 'sets' not in D:
-        print(f'no {dsname} difference sets in database')
-        return
-
-    if len(D['sets'])<=i:
-        print(f'only {len(D["sets"])} {dsname} difference sets in database')
-        return
-
-    # if the representation of this group for the difference sets is different
-    # than the invariant factors, use that
-    if 'G_rep' in D:
-        G = D['G_rep']
-
-    return [v,k,lam,G,D['sets'][i]]
-
-# print out information about a given DS
-def get_ds_data(v,k,lam,G):
-    dsname = f'DS({v},{k},{lam},{G})'.replace(' ','')
-    if dsname not in diffsets:
-        print(f'{dsname} not in database')
-        return
-
-    D = diffsets[dsname]
-    if D['status']=="All":
-        if num_sets(D)>1:
-            print(f'There are exactly {num_sets(D)} DS({v},{k},{lam}) in group {G}')
-        else:
-            print(f'There is exactly {num_sets(D)} DS({v},{k},{lam}) in group {G}')
-
-    if D['status']=="Yes":
-        if num_sets(D)>1:
-            print(f'There are at least {num_sets(D)} DS({v},{k},{lam}) in group {G}')
-        else:
-            if num_sets(D)>0:
-                print(f'There is at least {num_sets(D)} DS({v},{k},{lam}) in group {G}')
+    record = diffsets[name]
+    count = num_sets(record)
+    status = record.get('status')
+    if status in ('All', 'Yes'):
+        if status == 'All':
+            if count==1:
+                print(f'There is exactly {count} DS({v},{k},{lam}) in group {G}')
             else:
-                print(f'There is at least one DS({v},{k},{lam}) in group {G}, but it is not in this dataset')
+                print(f'There are exactly {count} DS({v},{k},{lam}) in group {G}')
+        elif count:
+            if count==1:
+                print(f'There is at least {count} DS({v},{k},{lam}) in group {G}')
+            else:
+                print(f'There are at least {count} DS({v},{k},{lam}) in group {G}')
+        else:
+            print(f'There is at least one DS({v},{k},{lam}) in group {G}, but it is not in this dataset')
+    elif status == 'No':
+        print(f'No DS({v},{k},{lam}) exists in group {G}')
+    elif status == 'Open':
+        print(f'Existence of DS({v},{k},{lam}) in group {G} is open')
+    if 'comment' in record:
+        print(f'Reference: {record["comment"]}\n')
+    if 'G_rep' in record:
+        print(f'DS given as elements of {record["G_rep"]}')
+    for i, ds in enumerate(record.get('sets', [])):
+        if count > 1:
+            print(f'{i}:\t', end='')
+        print(' '.join(map(str, ds)))
 
-    if D['status']=="No":
-            print(f'No DS({v},{k},{lam}) exists in group {G}')
+def get_ds_allgroups(v, k, lam):
+    for name in diffsets:
+        vv, kk, ll, G = _parse(name)
+        if (vv, kk, ll) == (v, k, lam):
+            get_ds_data(v, k, lam, G)
+            print()
 
-    if 'comment' in D:
-        print(f'Reference: {D["comment"]}\n')
-
-    if 'G_rep' in D:
-        print(f'DS given as elements of {D["G_rep"]}')
-
-    for i in range(num_sets(D)):
-        ds = D['sets'][i]
-        if num_sets(D) > 1:
-            print(f'{i}:\t',end='')
-        for j in range(len(ds)):
-            print(f'{ds[j]} ',end='')
-        print('')
-
-
-# find all (v,k,lambda) difference sets for any group
-def get_ds_allgroups(v,k,lam):
-    dsname = f'DS({v},{k},{lam}'
-    dslen = len(dsname)
-    for d in diffsets:
-        if d[:dslen]==dsname:
-            G = d[dslen+1:-1]
-            get_ds_data(v,k,lam,G)
-            print('')
-
-# code to create tables for showing a list of difference sets
 def init_tab():
-    T = {}
-    T['v'] = []
-    T['k'] = []
-    T['lambda'] = []
-    T['n'] = []
-    T['status'] = []
-    T['comment'] = []
-    return T
+    return {field: [] for field in ('v', 'k', 'lambda', 'n', 'status', 'comment')}
 
-def add_tab_entry(T,D):
-    v = int(D.split(',')[0].split('(')[1])
-    k = int(D.split(',')[1])
-    lam = int(D.split(',')[2].split(')')[0])
-    n = k-lam
-    T['v'] += [v]
-    T['k'] += [k]
-    T['lambda'] += [lam]
-    T['n'] += [n]
-    T['status'] += [diffsets[D]['status']]
-    T['comment'] += [diffsets[D]['comment']]
+def add_tab_entry(T, D):
+    v, k, lam, _ = _parse(D)
+    for field, value in [('v', v), ('k', k), ('lambda', lam),
+                         ('n', k-lam), ('status', get_status(D)),
+                         ('comment', get_comment(D))]:
+        T[field].append(value)
 
 def show_tab(T):
-    df = pd.DataFrame(T)
-    df = df.style.hide(axis='index')
-    return df
+    return pd.DataFrame(T).style.hide(axis='index')
 
-# simple-minded test to verify that D is a difference set
-# there are much nicer ways to do it in Sage, but I'm keeping this
-# repo to only minimal python code
 def is_ds(D):
+    """Verify a (v,k,lambda) difference set in a product of cyclic groups.
 
-    v = D[0]
-    k = D[1]
-    lam = D[2]
-    G = D[3]
-    lG = len(G)
-    s = (0)*lG
-    ds = D[4]
-
-    AC = {}   # autocorrelation of D
-
-    for s1 in ds:
-        for s2 in ds:
-            if len(G)==1:
-                s = ((s1-s2) % G[0],)
-            else:
-                s = ()
-                for i in range(len(G)):
-                    s += ((s1[i]-s2[i]) % G[i],)
-            if s in AC:
-                AC[s] += 1
-            else:
-                AC[s] = 1
-    for g in AC:
-        if AC[g] != lam  and g.count(0) != lG:
+    D = [v,k,lambda,G,R]. For cyclic G=[v], R contains integers;
+    otherwise R contains coordinate vectors in Z/G[0] x ... x Z/G[-1].
+    """
+    try:
+        v, k, lam, G, R = D
+        if not isinstance(v, int) or not isinstance(k, int) or not isinstance(lam, int):
             return False
-    return True
-
-
-    
-    
-
-
-
+        if not isinstance(G, (list, tuple)) or not G or any(not isinstance(g, int) or g <= 0 for g in G):
+            return False
+        if math.prod(G) != v or len(R) != k or k < 0 or lam < 0:
+            return False
+        if k * (k - 1) != lam * (v - 1):
+            return False
+        if len(G) == 1:
+            if any(not isinstance(x, int) or not 0 <= x < G[0] for x in R):
+                return False
+            elements = [(x,) for x in R]
+        else:
+            if any(not isinstance(x, (list, tuple)) or len(x) != len(G)
+                   or any(not isinstance(y, int) or not 0 <= y < g for y, g in zip(x, G)) for x in R):
+                return False
+            elements = [tuple(x) for x in R]
+        if len(set(elements)) != k:
+            return False
+        counts = Counter(tuple((a-b) % g for a,b,g in zip(x,y,G))
+                         for x in elements for y in elements if x != y)
+        return len(counts) == (v-1 if lam else 0) and all(c == lam for c in counts.values())
+    except (TypeError, ValueError):
+        return False
